@@ -67,7 +67,7 @@ export const usePricingStore = defineStore('pricing', () => {
         try {
             const res = await pricingApi.getConfigs()
             // Filter to only pricing-relevant prefixes to exclude system/auth keys
-            const pricingPrefixes = ['fee.', 'rate.', 'tax.', 'commission.', 'stablecoin.', 'lending.', 'virtualcard.']
+            const pricingPrefixes = ['fee.', 'provider_fee.', 'provider.', 'rate.', 'tax.', 'commission.', 'stablecoin.', 'lending.', 'virtualcard.']
             configs.value = (res.data?.data ?? []).filter((c: SystemConfig) =>
                 pricingPrefixes.some(p => c.key.startsWith(p))
             )
