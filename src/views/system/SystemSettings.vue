@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { 
   GlobeAltIcon,
   BanknotesIcon,
@@ -7,21 +7,22 @@ import {
   PuzzlePieceIcon,
   KeyIcon,
   BoltIcon,
-  CommandLineIcon
 } from '@heroicons/vue/24/outline'
 import BaseButton from '../../components/forms/BaseButton.vue'
 import { Activity, CheckCircle2, AlertTriangle } from 'lucide-vue-next'
+import apiClient from '../../api/axios'
 
 const tabs = [
   { id: 'general', name: 'General', icon: GlobeAltIcon },
   { id: 'financials', name: 'Financials', icon: BanknotesIcon },
   { id: 'compliance', name: 'Compliance', icon: ShieldCheckIcon },
-  { id: 'integrations', name: 'Integrations', icon: PuzzlePieceIcon },
+  { id: 'integrations', name: 'Providers & Integrations', icon: PuzzlePieceIcon },
   { id: 'security', name: 'Security', icon: KeyIcon },
 ]
 
 const activeTab = ref('general')
 const isSaving = ref(false)
+const isLoadingSettings = ref(false)
 const notification = ref<{ show: boolean, message: string, type: 'success' | 'error' | 'info' }>({
   show: false,
   message: '',
@@ -35,6 +36,18 @@ function showNotification(message: string, type: 'success' | 'error' | 'info' = 
   }, 3000)
 }
 
+const CAPABILITY_OPTIONS: Record<string, string[]> = {
+  'provider.virtual_accounts': ['payscribe', 'safehaven', 'mock'],
+  'provider.transfers': ['payscribe', 'safehaven', 'mock'],
+  'provider.kyc': ['payscribe', 'safehaven', 'mock'],
+  'provider.bills': ['payscribe', 'safehaven', 'mock'],
+  'provider.fx': ['payscribe', 'mock'],
+  'provider.stablecoins': ['payscribe', 'mock'],
+  'provider.remittance': ['payscribe', 'mock'],
+  'provider.cards': ['payscribe', 'mock'],
+  'provider.sms': ['none', 'payscribe', 'termii'],
+}
+
 const settings = ref({
   siteName: 'BlocPoint Operations',
   maintenanceMode: false,
@@ -43,20 +56,109 @@ const settings = ref({
   settlementPeriod: 'T+0',
   kycRequired: true,
   riskThreshold: 80,
-  yellowCardApiKey: '••••••••••••••••',
-  firsMerchantId: 'BP-FIRS-2026-X',
   sessionTimeout: 30,
-  enforce2FA: true
+  enforce2FA: true,
+  // Capability routing
+  providers: {
+    'provider.virtual_accounts': 'payscribe',
+    'provider.transfers': 'payscribe',
+    'provider.kyc': 'payscribe',
+    'provider.bills': 'payscribe',
+    'provider.fx': 'payscribe',
+    'provider.stablecoins': 'payscribe',
+    'provider.remittance': 'payscribe',
+    'provider.cards': 'payscribe',
+    'provider.sms': 'none',
+  } as Record<string, string>,
+  // Safe Haven MFB credentials & flags
+  safehaven: {
+    sandbox: 'true',
+    client_id: '',
+    ibs_client_id: '',
+    debit_account_number: '',
+    webhook_url: 'https://api.blocpoint.africa/webhook/safehaven',
+    private_key_pem: '',
+  },
+  // Payscribe credentials & flags
+  payscribe: {
+    sandbox: 'true',
+    api_key: '',
+    webhook_secret: '',
+    merchant_hash_key: '',
+  },
 })
 
-function saveSettings() {
+onMounted(async () => {
+  isLoadingSettings.value = true
+  try {
+    const res = await apiClient.get('/admin/settings')
+    const rows: Array<{ key: string; value: string; is_secret?: boolean }> = res.data?.data || []
+    const map = new Map(rows.map((r) => [r.key, r]))
+
+    for (const k of Object.keys(settings.value.providers)) {
+      const row = map.get(k)
+      if (row && row.value) settings.value.providers[k] = row.value
+    }
+
+    settings.value.safehaven.sandbox = map.get('safehaven.sandbox')?.value ?? 'true'
+    settings.value.safehaven.client_id = map.get('safehaven.client_id')?.value ?? ''
+    settings.value.safehaven.ibs_client_id = map.get('safehaven.ibs_client_id')?.value ?? ''
+    settings.value.safehaven.debit_account_number = map.get('safehaven.debit_account_number')?.value ?? ''
+    settings.value.safehaven.webhook_url = map.get('safehaven.webhook_url')?.value ?? 'https://api.blocpoint.africa/webhook/safehaven'
+
+    settings.value.payscribe.sandbox = map.get('payscribe.sandbox')?.value ?? 'true'
+  } catch {
+    showNotification('Could not load live settings from API.', 'error')
+  } finally {
+    isLoadingSettings.value = false
+  }
+})
+
+async function upsertSetting(key: string, value: string, category: string, isSecret = false) {
+  await apiClient.put('/admin/settings', {
+    key,
+    value,
+    category,
+    is_secret: isSecret,
+    reason: 'Updated via Admin System Settings',
+  })
+}
+
+async function saveSettings() {
   isSaving.value = true
   showNotification('Propagating system-wide configuration updates...', 'info')
-  
-  setTimeout(() => {
+  try {
+    const ops: Array<Promise<unknown>> = []
+    for (const [k, v] of Object.entries(settings.value.providers)) {
+      ops.push(upsertSetting(k, v, 'providers', false))
+    }
+    ops.push(upsertSetting('safehaven.sandbox', settings.value.safehaven.sandbox, 'safehaven', false))
+    ops.push(upsertSetting('safehaven.client_id', settings.value.safehaven.client_id, 'safehaven', false))
+    ops.push(upsertSetting('safehaven.ibs_client_id', settings.value.safehaven.ibs_client_id, 'safehaven', false))
+    ops.push(upsertSetting('safehaven.debit_account_number', settings.value.safehaven.debit_account_number, 'safehaven', false))
+    ops.push(upsertSetting('safehaven.webhook_url', settings.value.safehaven.webhook_url, 'safehaven', false))
+    if (settings.value.safehaven.private_key_pem.trim() && !settings.value.safehaven.private_key_pem.startsWith('••••')) {
+      ops.push(upsertSetting('safehaven.private_key_pem', settings.value.safehaven.private_key_pem.trim(), 'safehaven', true))
+    }
+
+    ops.push(upsertSetting('payscribe.sandbox', settings.value.payscribe.sandbox, 'payscribe', false))
+    if (settings.value.payscribe.api_key.trim() && !settings.value.payscribe.api_key.startsWith('••••')) {
+      ops.push(upsertSetting('payscribe.api_key', settings.value.payscribe.api_key.trim(), 'payscribe', true))
+    }
+    if (settings.value.payscribe.webhook_secret.trim() && !settings.value.payscribe.webhook_secret.startsWith('••••')) {
+      ops.push(upsertSetting('payscribe.webhook_secret', settings.value.payscribe.webhook_secret.trim(), 'payscribe', true))
+    }
+    if (settings.value.payscribe.merchant_hash_key.trim() && !settings.value.payscribe.merchant_hash_key.startsWith('••••')) {
+      ops.push(upsertSetting('payscribe.merchant_hash_key', settings.value.payscribe.merchant_hash_key.trim(), 'payscribe', true))
+    }
+
+    await Promise.all(ops)
+    showNotification('Provider routing & credentials persisted.', 'success')
+  } catch (err: any) {
+    showNotification(err?.response?.data?.message || 'Failed to save settings.', 'error')
+  } finally {
     isSaving.value = false
-    showNotification('System configuration persisted and active.', 'success')
-  }, 2000)
+  }
 }
 </script>
 
@@ -205,40 +307,79 @@ function saveSettings() {
           <div v-if="activeTab === 'integrations'" class="space-y-6">
             <h3 class="text-lg font-semibold text-white mb-4 flex items-center gap-2">
               <PuzzlePieceIcon class="w-5 h-5 text-indigo-400" />
-              External Service Gateways
+              Capability-Level Provider Routing &amp; Credentials
             </h3>
-            
-            <div class="space-y-6">
-              <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-4">
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-3">
-                    <img src="https://www.google.com/s2/favicons?domain=yellowcard.io" class="w-5 h-5 rounded" />
-                    <span class="font-medium text-white">Yellow Card Integration</span>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-full bg-green-500/10 text-green-400 text-[10px] font-bold uppercase tracking-tight">Connected</span>
-                </div>
-                <div class="space-y-2">
-                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">API Key</label>
-                  <div class="relative">
-                    <input v-model="settings.yellowCardApiKey" type="password" class="form-input-premium w-full text-xs font-mono" />
-                    <button class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors">
-                      <CommandLineIcon class="w-4 h-4" />
-                    </button>
-                  </div>
+
+            <!-- Capability Routing Matrix -->
+            <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-white">Active Provider per Capability</span>
+                <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Zero-Code Switch</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div v-for="(options, key) in CAPABILITY_OPTIONS" :key="key" class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">{{ key.replace('provider.', '').replace('_', ' ') }}</label>
+                  <select v-model="settings.providers[key]" class="form-input-premium w-full text-xs font-mono">
+                    <option v-for="opt in options" :key="opt" :value="opt">{{ opt }}</option>
+                  </select>
                 </div>
               </div>
+            </div>
 
-              <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-4">
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-3">
-                    <span class="w-5 h-5 bg-indigo-500 rounded flex items-center justify-center text-[10px] font-bold text-white">F</span>
-                    <span class="font-medium text-white">FIRS Tax Reporting</span>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-full bg-slate-500/10 text-slate-400 text-[10px] font-bold uppercase tracking-tight">Staging</span>
+            <!-- Safe Haven MFB Integration -->
+            <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-white">Safe Haven MFB</span>
+                <select v-model="settings.safehaven.sandbox" class="form-input-premium text-xs px-3 py-1">
+                  <option value="true">Sandbox</option>
+                  <option value="false">Production</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">OAuth Client ID</label>
+                  <input v-model="settings.safehaven.client_id" type="text" placeholder="Safe Haven Client ID" class="form-input-premium w-full text-xs font-mono" />
                 </div>
-                <div class="space-y-2">
-                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Merchant Reference ID</label>
-                  <input v-model="settings.firsMerchantId" type="text" class="form-input-premium w-full text-xs font-mono" />
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">IBS Client ID</label>
+                  <input v-model="settings.safehaven.ibs_client_id" type="text" placeholder="IBS Client ID" class="form-input-premium w-full text-xs font-mono" />
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Debit / Settlement Account</label>
+                  <input v-model="settings.safehaven.debit_account_number" type="text" placeholder="10-digit account number" class="form-input-premium w-full text-xs font-mono" />
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Webhook URL</label>
+                  <input v-model="settings.safehaven.webhook_url" type="text" class="form-input-premium w-full text-xs font-mono" />
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">RS256 Private Key (PKCS#8 PEM — leave blank to keep existing)</label>
+                <textarea v-model="settings.safehaven.private_key_pem" rows="3" placeholder="-----BEGIN PRIVATE KEY-----" class="form-input-premium w-full text-xs font-mono"></textarea>
+              </div>
+            </div>
+
+            <!-- Payscribe Integration -->
+            <div class="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-white">Payscribe</span>
+                <select v-model="settings.payscribe.sandbox" class="form-input-premium text-xs px-3 py-1">
+                  <option value="true">Sandbox</option>
+                  <option value="false">Production</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">API Key</label>
+                  <input v-model="settings.payscribe.api_key" type="password" placeholder="Leave blank to keep existing" class="form-input-premium w-full text-xs font-mono" />
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Webhook Secret</label>
+                  <input v-model="settings.payscribe.webhook_secret" type="password" placeholder="Leave blank to keep existing" class="form-input-premium w-full text-xs font-mono" />
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Merchant Hash Key</label>
+                  <input v-model="settings.payscribe.merchant_hash_key" type="password" placeholder="Leave blank to keep existing" class="form-input-premium w-full text-xs font-mono" />
                 </div>
               </div>
             </div>

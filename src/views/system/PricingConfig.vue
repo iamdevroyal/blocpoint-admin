@@ -49,16 +49,22 @@ const notification = ref<{ show: boolean; message: string; type: 'success' | 'er
 
 // ─── Tab definitions ────────────────────────────────────────────────────────
 const tabs = [
-  { id: 'fees',        label: 'Transaction Fees',    icon: Tag },
-  { id: 'rates',       label: 'Interest Rates',      icon: TrendingUp },
-  { id: 'commissions', label: 'Agent Commissions',   icon: Coins },
-  { id: 'tax',         label: 'Tax & Compliance',    icon: ShieldCheck },
-  { id: 'limits',      label: 'Product Limits',      icon: Lock },
+  { id: 'fees',          label: 'Transaction Fees',    icon: Tag },
+  { id: 'provider_fees', label: 'Provider Costs',      icon: Settings2 },
+  { id: 'rates',         label: 'Interest Rates',      icon: TrendingUp },
+  { id: 'commissions',   label: 'Agent Commissions',   icon: Coins },
+  { id: 'tax',           label: 'Tax & Compliance',    icon: ShieldCheck },
+  { id: 'limits',        label: 'Product Limits',      icon: Lock },
 ]
 
 // ─── Computed: filtered configs for each tab ─────────────────────────────────
 const feeConfigs = computed(() =>
   pricingStore.feeConfigs.filter(c =>
+    !search.value || c.key.includes(search.value.toLowerCase()) || (c.description ?? '').toLowerCase().includes(search.value.toLowerCase())
+  )
+)
+const providerFeeConfigs = computed(() =>
+  pricingStore.providerFeeConfigs.filter(c =>
     !search.value || c.key.includes(search.value.toLowerCase()) || (c.description ?? '').toLowerCase().includes(search.value.toLowerCase())
   )
 )
@@ -272,6 +278,58 @@ onMounted(() => {
           <p>No fee rules found. Run the PricingConfigSeeder or create a custom rule.</p>
         </div>
         <div v-for="config in feeConfigs" :key="config.id" class="config-row">
+          <div class="config-key">
+            <code>{{ config.key }}</code>
+            <span :class="['type-badge', getTypeClass(config.type)]">{{ config.type }}</span>
+          </div>
+          <div class="config-desc">{{ config.description ?? '—' }}</div>
+          <div class="config-group">
+            <span class="group-chip">{{ getGroupFromKey(config.key) }}</span>
+          </div>
+          <div class="config-value">
+            <strong>{{ formatValue(config) }}</strong>
+          </div>
+          <div class="config-date">
+            {{ config.updated_at ? new Date(config.updated_at).toLocaleDateString() : '—' }}
+          </div>
+          <div class="config-actions">
+            <button class="icon-btn" @click="openEdit(config)" title="Edit">
+              <Edit2 :size="14" />
+            </button>
+          </div>
+        </div>
+      </Card>
+    </template>
+
+    <!-- ══════════════════════════════════════════════════════════════════════ -->
+    <!-- TAB: Provider Costs (Payscribe, Safe Haven, etc.) -->
+    <!-- ══════════════════════════════════════════════════════════════════════ -->
+    <template v-if="!pricingStore.loading && activeTab === 'provider_fees'">
+      <div class="section-toolbar">
+        <div class="search-box">
+          <Search :size="14" />
+          <input v-model="search" placeholder="Search provider_fee.safehaven.* or payscribe.*" />
+        </div>
+        <BaseButton variant="primary" size="sm" @click="() => { createTarget = 'provider_fee'; openCreate() }">
+          <Plus :size="14" /> Add Provider Cost
+        </BaseButton>
+      </div>
+
+      <Card class="config-table-card">
+        <div class="config-table-header">
+          <span>Config Key</span>
+          <span>Description</span>
+          <span>Group</span>
+          <span>Current Value</span>
+          <span>Updated</span>
+          <span></span>
+        </div>
+
+        <div v-if="providerFeeConfigs.length === 0" class="empty-state">
+          No provider cost keys found.
+        </div>
+
+        <div v-for="config in providerFeeConfigs" :key="config.id" class="config-row">
           <div class="config-key">
             <code>{{ config.key }}</code>
             <span :class="['type-badge', getTypeClass(config.type)]">{{ config.type }}</span>

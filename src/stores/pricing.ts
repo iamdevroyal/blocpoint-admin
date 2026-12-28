@@ -54,6 +54,12 @@ export const usePricingStore = defineStore('pricing', () => {
     const virtualCardConfigs = computed(() =>
         configs.value.filter(c => c.key.startsWith('virtualcard.'))
     )
+    const providerFeeConfigs = computed(() =>
+        configs.value.filter(c => c.key.startsWith('provider_fee.'))
+    )
+    const providerRoutingConfigs = computed(() =>
+        configs.value.filter(c => c.key.startsWith('provider.'))
+    )
 
     // ─── Actions ───────────────────────────────────────────────────────────────
 
@@ -162,6 +168,8 @@ export const usePricingStore = defineStore('pricing', () => {
         stablecoinConfigs,
         lendingConfigs,
         virtualCardConfigs,
+        providerFeeConfigs,
+        providerRoutingConfigs,
         fetchAll,
         updateConfig,
         createConfig,
